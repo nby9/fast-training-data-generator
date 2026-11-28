@@ -6,7 +6,7 @@ build-backend = "uv_build"
 
 [project]
 name = "nby9"
-version = "0.2.0"
+version = "0.3.0"
 description = "Generate completed 9x9 Sudoku grids quickly and measure how samples are distributed."
 readme = "README.md"
 license = "MIT"
