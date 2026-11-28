@@ -1,9 +1,14 @@
-"""Generate completed 9x9 Sudoku grids.
+"""Generate completed 9x9 Sudoku grids, or puzzles with --blanks.
 
 Examples:
     nby9 generate                       one grid, printed as a 9x9 layout
     nby9 generate -n 1000 -o grids.txt  one grid per line as an 81-digit list
     nby9 generate -n 1000000 --method v --format npy -o grids.npy
+    nby9 generate -n 1000 --blanks 45 -o puzzles.txt
+
+With --blanks K, each grid is generated as usual and then K cells chosen at random
+are blanked: 0 in files and NumPy output, "." in the terminal layout. The same
+--seed gives the same solutions with or without --blanks.
 
 Methods: backtracking (b) builds each grid by randomized search; vectorized (v)
 samples from a base-grid cache (built once with `nby9 build-cache`) and
@@ -25,6 +30,7 @@ import numpy as np
 
 from fast_sudoku_generator.backtracking import generate_grid
 from fast_sudoku_generator.data import DataError, grid_cache_path
+from fast_sudoku_generator.puzzles import CELLS, mask_cells, mask_rng
 from fast_sudoku_generator.vectorized import iter_vectorized_batches
 
 DEFAULT_METHOD_OUTPUTS = {
@@ -53,7 +59,7 @@ def format_grid(grid: Sequence[Sequence[int]]) -> str:
     for row_index, row in enumerate(grid):
         if row_index and row_index % 3 == 0:
             lines.append("")
-        chunks = [" ".join(map(str, row[start : start + 3])) for start in (0, 3, 6)]
+        chunks = [" ".join(str(value) if value else "." for value in row[start : start + 3]) for start in (0, 3, 6)]
         lines.append("   ".join(chunks))
     return "\n".join(lines)
 
@@ -74,7 +80,25 @@ def format_line(flat_grid: np.ndarray) -> str:
 def iter_batches(
     args: argparse.Namespace, rng: random.Random, grid_file: Path | None
 ) -> Iterator[tuple[np.ndarray, float]]:
-    """Yield (batch, seconds): (k, 81) uint8 grids and the time spent generating them."""
+    """Yield (batch, seconds): (k, 81) uint8 grids and the time spent generating them.
+
+    With ``args.blanks``, each batch is masked after it is generated, using a random
+    stream separate from the one that builds the grids.
+    """
+    blanks = getattr(args, "blanks", 0)
+    if blanks:
+        masker = mask_rng(args.seed)
+        for batch, seconds in _iter_completed_batches(args, rng, grid_file):
+            mask_start = time.perf_counter()
+            puzzles = mask_cells(batch, blanks, masker)
+            yield puzzles, seconds + time.perf_counter() - mask_start
+        return
+    yield from _iter_completed_batches(args, rng, grid_file)
+
+
+def _iter_completed_batches(
+    args: argparse.Namespace, rng: random.Random, grid_file: Path | None
+) -> Iterator[tuple[np.ndarray, float]]:
     if args.method == "vectorized":
         batches = iter_vectorized_batches(args.count, grid_file=grid_file, seed=args.seed)
         while True:
@@ -118,6 +142,13 @@ def configure(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--grid-file", type=Path, help="base-grid cache for v (default: the weighted cache from build-cache)"
     )
+    parser.add_argument(
+        "--blanks",
+        type=int,
+        default=0,
+        metavar="K",
+        help=f"make puzzles: blank K random cells per grid, 0-{CELLS} (default: 0, completed grids)",
+    )
     parser.add_argument("--seed", type=int, help="seed for repeatable output")
     parser.add_argument("--format", choices=("text", "json", "npy"), default="text")
     parser.add_argument(
@@ -139,6 +170,8 @@ def run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         parser.error("--count must be at least 1")
     if args.grid_file and args.method != "vectorized":
         parser.error("--grid-file is used only with vectorized")
+    if not 0 <= args.blanks <= CELLS:
+        parser.error(f"--blanks must be between 0 and {CELLS}")
 
     to_terminal = args.format != "npy" and args.output is None and sys.stdout.isatty()
     if to_terminal and args.count > TERMINAL_LIMIT and not args.force:

@@ -9,6 +9,8 @@ There are two generation methods:
 - **Vectorized (`v`)** samples base grids from a prebuilt cache and applies random Sudoku symmetries to whole batches
   at once with NumPy. It is about 170 times faster.
 
+With `--blanks`, it turns those grids into puzzles by blanking a chosen number of random cells.
+
 The package also builds the cache, compares the distributions of generated datasets, and makes symmetry copies of
 grids. Everything is available as the `nby9` command and as a Python API.
 
@@ -42,6 +44,9 @@ nby9 build-cache
 
 # A million grids as a NumPy array
 nby9 generate -n 1000000 --method v --format npy -o grids.npy
+
+# Puzzles: the same kind of grids with 45 random cells blanked
+nby9 generate -n 1000 --blanks 45 -o puzzles.txt
 ```
 
 The first command that needs the Felgenhauer–Jarvis band table downloads it (about 150 KB, once). See "Data files" below.
@@ -57,6 +62,7 @@ Run `nby9 COMMAND --help` for every option.
 | `-n`, `--count` | Number of grids to generate (default: 1). |
 | `--method` | `backtracking` / `b` (default) or `vectorized` / `v`. |
 | `--grid-file` | Base-grid cache for the vectorized method (default: the weighted cache from `build-cache`). |
+| `--blanks` | Make puzzles: blank this many random cells in each grid, 0–81 (default: 0, completed grids). |
 | `--seed` | Seed for repeatable output. |
 | `--format` | `text` (default), `json` or `npy`. |
 | `-o`, `--output` | Output file. Text and JSON default to standard output; `npy` defaults to `backtracking.npy` or `vectorized.npy` in the current folder. |
@@ -69,6 +75,22 @@ Output formats:
 - **json**: each grid is a flat list of 81 digits in row order. One grid is written as a bare list; more than one is
   written as a JSON array with one grid per line.
 - **npy**: a `(count, 81)` `uint8` array, written through a memory map so large datasets do not have to fit in memory.
+
+**Puzzles (`--blanks K`).** Each grid is generated exactly as without `--blanks`, then `K` cells chosen uniformly at
+random, independently for each grid, are blanked. Blank cells are `0` in text files, JSON and `.npy` output, and `.` in
+the terminal layout:
+
+```
+8 . 7   . . 1   . . .
+. . 2   9 . .   . 4 .
+. . 4   3 . 7   1 9 8
+...
+```
+
+With `--seed`, the solutions are the same grids you get without `--blanks`, and the blank positions are reproducible
+too; they come from a separate random stream. To keep the solutions alongside the puzzles, run the same command twice
+with the same seed, once with `--blanks` and once without. Every puzzle has at least one solution (the grid it came
+from), but random blanking does not guarantee that it is the only one.
 
 To keep the terminal readable, text and JSON output to a terminal is limited to 10 grids. Larger requests stop with an
 error that suggests `-o FILE` or `--format npy`. Redirected or piped output (`> grids.txt`, `| head`) is not limited,
@@ -140,11 +162,14 @@ from fast_sudoku_generator import generate_grids
 
 grids = generate_grids(1000, seed=42)  # backtracking, shape (1000, 81), dtype uint8
 grids = generate_grids(1_000_000, method="vectorized")  # needs `nby9 build-cache` once
+puzzles = generate_grids(1000, seed=42, blanks=45)  # the first line's grids, 45 cells set to 0
 grid = grids[0].reshape(9, 9)
 ```
 
-`generate_grids(count, method="backtracking", seed=None, grid_file=None)` returns grids as rows of 81 digits in row
-order. For the same method, count, seed and cache, it returns the same grids as `nby9 generate`. A missing cache
+`generate_grids(count, method="backtracking", seed=None, grid_file=None, blanks=0)` returns grids as rows of 81 digits
+in row order; with `blanks`, that many random cells per grid are set to 0. `mask_cells(grids, blanks, rng)` blanks
+grids you already have. For the same method, count, seed, cache and blanks, it returns the same grids as
+`nby9 generate`. A missing cache
 raises `fast_sudoku_generator.DataError`.
 
 ## Data files
@@ -281,6 +306,8 @@ table use an already downloaded copy; without one they are skipped locally and f
 - downloading and verifying the band table (with local files only), data folders and environment variables;
 - top-band completion and cache building;
 - the distribution metrics and top-band normalization;
+- puzzles: exactly `K` blanks per grid, solutions unchanged by `--blanks`, reproducible blank positions, and the same
+  results from the command line and the Python API;
 - symmetry copies;
 - the command line: output formats, the 10-grid terminal limit, `--force`, errors and `--version`.
 
